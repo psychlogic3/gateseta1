@@ -4,12 +4,10 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: "31 4 * * *"    # 10:01 AM IST
-    - cron: "47 4 * * *"    # backup 10:17 AM IST
+    - cron: "31 4 * * *"    # 10:01 AM IST (backup; cron-job.org is the main trigger)
     - cron: "13 5 * * *"    # backup 10:43 AM IST
-    - cron: "41 5 * * *"    # backup 11:11 AM IST
     - cron: "23 7 * * *"    # backup 12:53 PM IST
-  workflow_dispatch:         # lets you run it by hand from the Actions tab
+  workflow_dispatch:         # cron-job.org calls this every day at 10:01 AM IST
 
 permissions:
   contents: read
@@ -21,16 +19,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - name: Build site and unlock due papers
         env:
           UNLOCK_KEY: ${{ secrets.UNLOCK_KEY }}
@@ -39,5 +34,26 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Wait before retrying
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 45
+      - id: retry1
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Wait before last retry
+        if: steps.deployment.outcome == 'failure' && steps.retry1.outcome == 'failure'
+        run: sleep 90
+      - if: steps.deployment.outcome == 'failure' && steps.retry1.outcome == 'failure'
         uses: actions/deploy-pages@v4
